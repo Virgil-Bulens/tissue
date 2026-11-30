@@ -76,7 +76,7 @@ commands; `src/ui/` holds the terminal event loop and rendering.
 ## Release
 
 The maintainer develops `tissue` on a private Forgejo instance. Each release
-goes to that forge and to GitHub. GitHub gets one snapshot commit for each
+goes to that forge, to GitHub, and to crates.io. GitHub gets one snapshot commit for each
 release, so the full history stays on the forge.
 
 1. Write the release settings to `.release.env` in the repository root. Git
@@ -89,6 +89,7 @@ release, so the full history stays on the forge.
    TISSUE_GITHUB_REPO=owner/tissue
    TISSUE_GITHUB_NAME="Your Name"
    TISSUE_GITHUB_EMAIL=12345+owner@users.noreply.github.com
+   TISSUE_CRATES_TOKEN_CMD="pass crates-io/token"
    ```
 
 2. Update the version in `Cargo.toml`.
@@ -102,10 +103,12 @@ release, so the full history stays on the forge.
 
 The script tests, builds, tags, creates the Forgejo release, and uploads the
 binary. Then it pushes the snapshot commit to GitHub and creates the GitHub
-release with the same binary. If `TISSUE_GITHUB_REPO` is not set, the script
-skips GitHub.
+release with the same binary. Last, it publishes the crate `tissue-inbox` on
+crates.io. If `TISSUE_GITHUB_REPO` is not set, the script skips GitHub. If
+`TISSUE_CRATES_TOKEN_CMD` is not set, the script skips crates.io. A variable in
+the environment wins over `.release.env`, also when it is empty.
 
 The script stops on a dirty tree, on a branch behind `origin/main`, or on a
-version that has a tag. It also stops before the GitHub push if a tracked file
-names the domain of the forge or the token command. For the host
+version that has a tag. Before a GitHub or crates.io publish, it also stops if
+a tracked file names the domain of the forge or the token command. For the host
 `forge.example.org`, the domain is `example.org`.

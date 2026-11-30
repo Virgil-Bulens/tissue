@@ -54,7 +54,14 @@ sudo curl -fsSLo /usr/local/bin/tissue https://github.com/Virgil-Bulens/tissue/r
 sudo chmod 0755 /usr/local/bin/tissue
 ```
 
-To build from source, read [Development](docs/development.md).
+With a Rust toolchain (1.88 or later), you can install from crates.io:
+
+```bash
+cargo install tissue-inbox
+```
+
+The crate is `tissue-inbox`, and the command is `tissue`. To build from a checkout,
+read [Development](docs/development.md).
 
 ## Quick start
 

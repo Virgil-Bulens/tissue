@@ -1,10 +1,25 @@
 [package]
-name = "tissue"
-version = "0.19.1"
+# The crates.io name "tissue" belongs to another crate. The library and the
+# binary keep the name tissue.
+name = "tissue-inbox"
+version = "0.19.2"
 edition = "2024"
 rust-version = "1.88"
-description = "Terminal issue inbox for Forgejo and GitHub, with agent handoff"
+description = "Terminal issue inbox for Forgejo, Gitea, Codeberg, and GitHub, with agent handoff"
 license = "MIT"
+repository = "https://github.com/Virgil-Bulens/tissue"
+readme = "README.md"
+keywords = ["issues", "forgejo", "github", "tui", "agent"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["docs/demo.gif", "scripts/", ".gitignore", "justfile"]
+
+[lib]
+name = "tissue"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tissue"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
