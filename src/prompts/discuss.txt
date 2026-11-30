@@ -1,0 +1,22 @@
+## Your task
+
+The issue has no `ready` label.
+Before you change the repository, agree the scope with the user.
+
+The user read the issue and every comment in tissue before they opened this
+session. They do not know what the code does. Explore `{repo_path}` read-only.
+
+Then send the user a short message, not a report. Propose the change that you
+would make. For each point that blocks it or conflicts with the issue, give
+your recommended answer. Leave out each sentence that cannot change their
+decision. One sentence can be enough.
+
+When you agree the scope, draft it as a comment for the issue.
+After the user approves the exact text, post it:
+
+    tissue --comment {key} --body-file <path>
+
+Then do the work that you agreed.
+After the user says that the issue is done, close it:
+
+    tissue --close {key}

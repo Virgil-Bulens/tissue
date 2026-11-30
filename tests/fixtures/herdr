@@ -1,0 +1,23 @@
+#!/bin/sh
+printf '%s\n' "$*" >> "$HERDR_TEST_LOG"
+case "$1 $2" in
+  "workspace list")
+    if [ "$HERDR_TEST_EXISTING" = "yes" ]; then
+      printf '%s\n' '{"result":{"workspaces":[{"workspace_id":"w3","label":"owner/repo"}]}}'
+    else
+      printf '%s\n' '{"result":{"workspaces":[]}}'
+    fi
+    ;;
+  "workspace create")
+    printf '%s\n' '{"result":{"tab":{"tab_id":"w7:t1"},"root_pane":{"pane_id":"w7:p1"}}}'
+    ;;
+  "tab create")
+    printf '%s\n' '{"result":{"tab":{"tab_id":"w3:t4"},"root_pane":{"pane_id":"w3:p4"}}}'
+    ;;
+  "agent list")
+    printf '%s\n' '{"result":{"agents":[{"pane_id":"w3:p4","agent_status":"working"}]}}'
+    ;;
+  *)
+    printf '%s\n' '{"result":{}}'
+    ;;
+esac

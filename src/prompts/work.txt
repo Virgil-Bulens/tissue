@@ -1,0 +1,12 @@
+## Your task
+
+Do the work that the issue asks for, in `{repo_path}`.
+
+When you finish, draft a short report for the issue.
+After the user approves the exact text, post it:
+
+    tissue --comment {key} --body-file <path>
+
+After the user says that the issue is done, close it:
+
+    tissue --close {key}

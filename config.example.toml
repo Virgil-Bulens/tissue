@@ -1,0 +1,85 @@
+# tissue configuration.
+#
+# Copy this file to a repo's config.toml, or to ~/.config/tissue/config.toml.
+# The file holds no secrets. Each token_cmd runs at start-up and again when
+# the config is saved, so credentials stay in your secret store. Refresh (r)
+# runs a token_cmd again only if it failed.
+#
+# Replace the URL, the token commands, and each value in angle brackets.
+# Remove the forges that you do not use.
+
+[[forge]]
+name = "forge"
+kind = "forgejo"
+url = "https://forgejo.example.org"
+# Any command that prints the token on its first output line. Tissue runs it
+# without a shell, so ~, $VARIABLES, and pipes do not work. For those, write
+# sh -c '...'.
+token_cmd = "pass forgejo/token"
+
+[[forge]]
+name = "github"
+kind = "github"
+url = "https://api.github.com"
+token_cmd = "gh auth token"
+# GitHub search syntax. This scope covers every repository you own.
+query = "is:issue is:open user:<github-user>"
+
+[[forge]]
+name = "codeberg"
+kind = "forgejo"
+url = "https://codeberg.org"
+token_cmd = "pass codeberg/token"
+# Codeberg is public, so the unscoped search returns the whole site. Scope it
+# with a Gitea search query string: owner=, created=, assigned=, mentioned=.
+query = "owner=<codeberg-user>"
+
+[filters]
+# Bot authors never reach the list. Renovate alone is a third of the backlog.
+hide_authors = ["renovate", "renovate[bot]", "dependabot", "dependabot[bot]"]
+hide_pulls = true
+
+[agent]
+# The harness that `a` starts. `A` opens a picker with every harness.
+default = "claude"
+# Tissue clones unmapped repositories into <workspace_root>/repos/, creates
+# issue worktrees in <workspace_root>/worktrees/, and writes agent briefs to
+# <workspace_root>/tmp/tissue/. The default is $XDG_DATA_HOME/tissue, or
+# ~/.local/share/tissue when XDG_DATA_HOME is not set.
+# workspace_root = "~/work"
+
+# A label in this list marks an issue as fully specified. The agent then
+# implements it at once. Without such a label the agent explores read-only
+# first, agrees the scope with you, and posts the agreed scope to the issue.
+ready_labels = ["ready"]
+
+# One table per agent harness. `command` runs in the new herdr tab. {prompt}
+# becomes the shell-quoted seed prompt, which tells the agent to read the
+# brief file. `key` picks the harness in the `A` picker. It defaults to the
+# first letter of the name.
+[agent.harnesses.claude]
+key = "c"
+command = "claude {prompt}"
+
+[agent.harnesses.copilot]
+key = "g"
+command = "copilot -i {prompt}"
+
+[agent.harnesses.pi]
+key = "p"
+command = "pi {prompt}"
+
+# Local checkout for each repository. The agent tab opens here. A missing
+# checkout is cloned over HTTPS when an agent starts. A repository that is
+# absent from this table is cloned into <workspace_root>/repos/<name>, and
+# tissue adds it here.
+[repos]
+# "acme/api" = "~/src/api"
+# "octo-org/widgets" = "~/src/widgets"
+
+# Which forge account owns each repo. The "n" key asks every forge for the
+# repos that the token can write to, so this table is an override. Use it when
+# two forges hold the same owner/name, or when a token cannot list repos.
+[repo_forge]
+# "acme/api" = "forge"
+# "octo-org/widgets" = "github"
