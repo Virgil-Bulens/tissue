@@ -125,12 +125,14 @@ impl Mode {
     }
 }
 
-/// The task section at the end of the brief.
+/// How the agent learns its task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task<'a> {
-    /// The built-in prompt text for the mode.
+    /// The built-in prompt text for the mode, as the task section at the
+    /// end of the brief.
     BuiltIn,
-    /// The configured `brief_instruction`, and no other prompt text.
+    /// The configured `brief_instruction`, and no other prompt text. It goes
+    /// in the seed prompt, so the brief holds only the issue data.
     Instruction(&'a str),
 }
 
@@ -151,7 +153,7 @@ pub fn brief_text(
     task: Task,
 ) -> String {
     let mut text = format!(
-        "# {}#{} — {}\n\n- Key: {}\n- Mode: {}\n- Forge: {}\n- URL: {}\n- State: {}\n- Author: {}\n- Labels: {}\n- Local checkout: {}\n\n## Issue body\n\n{}\n\n",
+        "# {}#{} — {}\n\n- Key: {}\n- Mode: {}\n- Forge: {}\n- URL: {}\n- State: {}\n- Author: {}\n- Labels: {}\n- Worktree: {}\n\n## Issue body\n\n{}\n\n",
         issue.repo,
         issue.number,
         issue.title,
@@ -192,12 +194,9 @@ pub fn brief_text(
         }
     }
     match task {
-        Task::Instruction(instruction) => {
-            assert!(
-                !instruction.trim().is_empty(),
-                "config rejects an empty brief_instruction"
-            );
-            text.push_str(&format!("## Your task\n\n{}\n", instruction.trim()));
+        Task::Instruction(_) => {
+            text.truncate(text.trim_end().len());
+            text.push('\n');
         }
         Task::BuiltIn => {
             let prompt = match mode {
@@ -241,14 +240,35 @@ pub fn write_brief(
     Ok(path)
 }
 
-pub fn build_command(template: &str, brief: &Path) -> Result<String> {
+/// The harness command with the shell-quoted seed prompt in place of
+/// `{prompt}`. The seed prompt is one line, so a pane that types it in
+/// submits it whole.
+pub fn build_command(template: &str, brief: &Path, task: Task) -> Result<String> {
     if !template.contains("{prompt}") {
         bail!("agent.command must contain the {{prompt}} placeholder");
     }
-    let prompt = format!(
-        "Read {} and follow the task section at the end of it.",
-        brief.display()
-    );
+    let prompt = match task {
+        Task::BuiltIn => format!(
+            "Read {} and follow the task section at the end of it.",
+            brief.display()
+        ),
+        Task::Instruction(instruction) => {
+            let instruction = instruction
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                !instruction.is_empty(),
+                "config rejects an empty brief_instruction"
+            );
+            format!("Read the issue brief at {}. {instruction}", brief.display())
+        }
+    };
+    if prompt.contains(['\n', '\r']) {
+        bail!("the brief path {} holds a line break", brief.display());
+    }
     // Always quote the prompt, including apostrophes in the brief path.
     let quoted = format!("'{}'", prompt.replace('\'', "'\"'\"'"));
     Ok(template.replace("{prompt}", &quoted))
@@ -400,7 +420,8 @@ pub async fn spawn(
     }
     load_links(&config::state_path())?;
     // Check the template before cloning, or creating a worktree or a tab.
-    build_command(&harness.command, Path::new("brief.md"))?;
+    let task = Task::from_config(config);
+    build_command(&harness.command, &config.brief_dir().join("brief.md"), task)?;
     let repo = checkout(config, issue).await?;
     let cwd = worktree::ensure(&repo, issue, &config.worktree_root()).await?;
     let brief = write_brief(issue, comments, config, &cwd)?;
@@ -409,7 +430,7 @@ pub async fn spawn(
         "pane",
         "run",
         &pane_id,
-        &build_command(&harness.command, &brief)?,
+        &build_command(&harness.command, &brief, task)?,
     ])
     .await?;
     let link = Link {

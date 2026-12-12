@@ -34,7 +34,7 @@ pub struct Config {
     pub harnesses: Vec<Harness>,
     pub default_harness: String,
     pub ready_labels: Vec<String>,
-    /// Replaces the built-in task text of the brief when set.
+    /// Replaces the built-in task text when set. It goes in the seed prompt.
     pub brief_instruction: Option<String>,
     pub workspace_root: PathBuf,
     pub repo_paths: BTreeMap<String, String>,

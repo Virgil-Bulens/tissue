@@ -53,9 +53,10 @@ default = "claude"
 # first, agrees the scope with you, and posts the agreed scope to the issue.
 ready_labels = ["ready"]
 
-# Replaces the built-in task text at the end of the brief. The brief then
-# holds the issue data, its mode (`ready` or `scope`) and this text only.
-# Without it, the brief keeps the built-in text. See docs/agent-handoff.md.
+# Replaces the built-in task text. The seed prompt then carries this text,
+# on one line, and the brief holds only the issue data and its mode (`ready`
+# or `scope`). Without it, the brief ends with the built-in text. See
+# docs/agent-handoff.md.
 # brief_instruction = "Read /absolute/path/to/SKILL.md and follow it."
 
 # One table per agent harness. `command` runs in the new herdr tab. {prompt}

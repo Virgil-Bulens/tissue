@@ -392,7 +392,8 @@ fn briefs_preserve_modes_threads_and_approval_gates() {
         assert_eq!(text.contains("agree the scope with the user"), !ready);
         assert_eq!(text.contains("Do the work that the issue asks for"), ready);
 
-        // With brief_instruction, the brief holds the data and the instruction only.
+        // With brief_instruction, the brief holds the data only. The seed
+        // prompt carries the instruction, apart from text by other people.
         let instruction = "Read /skills/issue-handoff/SKILL.md and follow it.";
         let text = agent::brief_text(
             &issue,
@@ -404,12 +405,14 @@ fn briefs_preserve_modes_threads_and_approval_gates() {
         assert!(text.contains(&issue.url));
         assert!(text.contains("- Key: forge:acme/home-server#40\n"));
         assert!(text.contains(&format!("- Mode: {name}\n")));
-        assert!(text.contains("- Local checkout: /repo\n"));
+        assert!(text.contains("- Worktree: /repo\n"));
+        assert!(!text.contains("Local checkout"));
         assert!(text.contains("Ingest ring data."));
-        assert!(text.contains("Scope review."));
-        assert!(
-            text.ends_with("## Your task\n\nRead /skills/issue-handoff/SKILL.md and follow it.\n")
-        );
+        assert!(text.ends_with(
+            "## Comments (1)\n\n### reviewer — 2026-09-20 12:00 UTC\n\nScope review.\n"
+        ));
+        assert!(!text.contains("## Your task"));
+        assert!(!text.contains("SKILL.md"));
         assert!(!text.contains("tissue --comment"));
         assert!(!text.contains("tissue --close"));
         assert!(!text.contains("agree the scope"));
@@ -420,7 +423,7 @@ fn briefs_preserve_modes_threads_and_approval_gates() {
     let root = temp.path().display();
     let scope_text = "agree the scope with the user";
     let work_text = "Do the work that the issue asks for";
-    let instruction = "## Your task\n\nFollow /s.md.\n";
+    let instruction = "## Issue body";
     let instructed = "brief_instruction='Follow /s.md.'\n";
     let specced = "ready_labels=['specced']\n";
     for (extra, label, mode, task) in [
@@ -447,6 +450,8 @@ fn briefs_preserve_modes_threads_and_approval_gates() {
         );
         assert!(text.contains(task), "{extra} {label:?}");
         assert_eq!(text.contains("tissue --close"), task != instruction);
+        assert_eq!(text.contains("## Your task"), task != instruction);
+        assert!(!text.contains("Follow /s.md."));
     }
     let mut labelled = issue.clone();
     labelled.labels = vec!["Ready".into()];
@@ -467,13 +472,33 @@ fn briefs_preserve_modes_threads_and_approval_gates() {
 #[test]
 fn command_quoting_slug_and_labels() {
     let path = Path::new("/tmp/a'b brief.md");
-    let command = agent::build_command("copilot -i {prompt}", path).unwrap();
+    let command = agent::build_command("copilot -i {prompt}", path, Task::BuiltIn).unwrap();
     assert_eq!(
         shlex::split(&command).unwrap()[2],
         "Read /tmp/a'b brief.md and follow the task section at the end of it."
     );
     assert!(!command.contains("work the issue"));
-    assert!(agent::build_command("just d", path).is_err());
+    // The instruction rides in the seed prompt, on one line.
+    let task = Task::Instruction("  Read /s/SKILL.md\n  and follow it.\n");
+    let command = agent::build_command("pi {prompt}", path, task).unwrap();
+    assert_eq!(
+        shlex::split(&command).unwrap(),
+        [
+            "pi",
+            "Read the issue brief at /tmp/a'b brief.md. Read /s/SKILL.md and follow it."
+        ]
+    );
+    assert!(!command.contains('\n'));
+    // Only line breaks fold; the spaces inside a line stay.
+    let task = Task::Instruction("Run printf 'a  b'\r\n\n  then stop.");
+    let command = agent::build_command("pi {prompt}", path, task).unwrap();
+    assert!(command.contains("Run printf '\"'\"'a  b'\"'\"' then stop."));
+    // A line break in the brief path is an error, not a panic.
+    let broken = Path::new("/tmp/a\nb/brief.md");
+    assert!(agent::build_command("pi {prompt}", broken, Task::BuiltIn).is_err());
+    assert!(agent::build_command("pi {prompt}", broken, task).is_err());
+    assert!(agent::build_command("just d", path, Task::BuiltIn).is_err());
+    assert!(agent::build_command("just d", path, task).is_err());
     assert_eq!(
         agent::slug("Health data warehouse: Colmi R02!", 32),
         "health-data-warehouse-colmi-r02"
