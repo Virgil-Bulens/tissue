@@ -98,12 +98,65 @@ pub fn is_ready(issue: &Issue, labels: &[String]) -> bool {
     })
 }
 
-pub fn brief_text(issue: &Issue, comments: &[Comment], repo: &Path, ready: bool) -> String {
+/// How the agent starts: implement at once, or agree the scope first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// The issue has a label from `ready_labels`.
+    Ready,
+    /// The issue has no ready label.
+    Scope,
+}
+
+impl Mode {
+    pub fn of(issue: &Issue, ready_labels: &[String]) -> Self {
+        if is_ready(issue, ready_labels) {
+            Self::Ready
+        } else {
+            Self::Scope
+        }
+    }
+
+    /// The value of the `Mode` field in the brief. Part of the brief contract.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Scope => "scope",
+        }
+    }
+}
+
+/// The task section at the end of the brief.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Task<'a> {
+    /// The built-in prompt text for the mode.
+    BuiltIn,
+    /// The configured `brief_instruction`, and no other prompt text.
+    Instruction(&'a str),
+}
+
+impl<'a> Task<'a> {
+    pub fn from_config(config: &'a Config) -> Self {
+        config
+            .brief_instruction
+            .as_deref()
+            .map_or(Self::BuiltIn, Self::Instruction)
+    }
+}
+
+pub fn brief_text(
+    issue: &Issue,
+    comments: &[Comment],
+    repo: &Path,
+    mode: Mode,
+    task: Task,
+) -> String {
     let mut text = format!(
-        "# {}#{} — {}\n\n- Forge: {}\n- URL: {}\n- State: {}\n- Author: {}\n- Labels: {}\n- Local checkout: {}\n\n## Issue body\n\n{}\n\n",
+        "# {}#{} — {}\n\n- Key: {}\n- Mode: {}\n- Forge: {}\n- URL: {}\n- State: {}\n- Author: {}\n- Labels: {}\n- Local checkout: {}\n\n## Issue body\n\n{}\n\n",
         issue.repo,
         issue.number,
         issue.title,
+        issue.key(),
+        mode.as_str(),
         issue.forge,
         issue.url,
         issue.state,
@@ -126,7 +179,10 @@ pub fn brief_text(issue: &Issue, comments: &[Comment], repo: &Path, ready: bool)
             text.push_str(&format!(
                 "### {} — {}\n\n{}\n\n",
                 comment.author,
-                comment.created.format("%Y-%m-%d %H:%M"),
+                comment
+                    .created
+                    .with_timezone(&Utc)
+                    .format("%Y-%m-%d %H:%M UTC"),
                 if comment.body.trim().is_empty() {
                     "_empty_"
                 } else {
@@ -135,16 +191,26 @@ pub fn brief_text(issue: &Issue, comments: &[Comment], repo: &Path, ready: bool)
             ));
         }
     }
-    let task = if ready {
-        include_str!("prompts/work.txt")
-    } else {
-        include_str!("prompts/discuss.txt")
-    };
-    text.push_str(
-        &task
-            .replace("{repo_path}", &repo.display().to_string())
-            .replace("{key}", &issue.key()),
-    );
+    match task {
+        Task::Instruction(instruction) => {
+            assert!(
+                !instruction.trim().is_empty(),
+                "config rejects an empty brief_instruction"
+            );
+            text.push_str(&format!("## Your task\n\n{}\n", instruction.trim()));
+        }
+        Task::BuiltIn => {
+            let prompt = match mode {
+                Mode::Ready => include_str!("prompts/work.txt"),
+                Mode::Scope => include_str!("prompts/discuss.txt"),
+            };
+            text.push_str(
+                &prompt
+                    .replace("{repo_path}", &repo.display().to_string())
+                    .replace("{key}", &issue.key()),
+            );
+        }
+    }
     text
 }
 
@@ -164,7 +230,13 @@ pub fn write_brief(
     ));
     fs::write(
         &path,
-        brief_text(issue, comments, repo, is_ready(issue, &config.ready_labels)),
+        brief_text(
+            issue,
+            comments,
+            repo,
+            Mode::of(issue, &config.ready_labels),
+            Task::from_config(config),
+        ),
     )?;
     Ok(path)
 }

@@ -2,7 +2,8 @@ use clap::Parser;
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
 use tissue::{
-    agent, cli, config, forges,
+    agent::{self, Mode, Task},
+    cli, config, forges,
     models::{Comment, Issue, Sort, from_repo_key, parse_time, valid_repo},
     process, ui, worktree,
 };
@@ -107,6 +108,29 @@ fn config_defaults_and_source_diagnostics() {
     assert_eq!(config.forges[0].url, "https://forge.example.org");
     assert!(config.source.is_none());
     assert_eq!(config.ready_labels, vec!["ready"]);
+    assert_eq!(config.brief_instruction, None);
+    assert_eq!(Task::from_config(&config), Task::BuiltIn);
+    let config = config::parse(
+        &format!("{MINIMAL}[agent]\nbrief_instruction='Read /x/SKILL.md.'\n"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        config.brief_instruction.as_deref(),
+        Some("Read /x/SKILL.md.")
+    );
+    assert_eq!(
+        Task::from_config(&config),
+        Task::Instruction("Read /x/SKILL.md.")
+    );
+    for bad in [
+        "brief_instruction=' '",
+        "brief_instruction=''",
+        "brief_instruction=3",
+    ] {
+        assert!(config::parse(&format!("{MINIMAL}[agent]\n{bad}\n"), None).is_err());
+    }
+    let config = config::parse(MINIMAL, None).unwrap();
     // Without workspace_root, tissue works under the XDG data home.
     let root = default_root();
     assert_eq!(config.workspace_root, root);
@@ -347,14 +371,18 @@ fn briefs_preserve_modes_threads_and_approval_gates() {
         created: issue.created,
         body: "Scope review.".into(),
     };
-    for ready in [false, true] {
+    for (mode, name) in [(Mode::Scope, "scope"), (Mode::Ready, "ready")] {
+        let ready = mode == Mode::Ready;
         let text = agent::brief_text(
             &issue,
             std::slice::from_ref(&comment),
             Path::new("/repo"),
-            ready,
+            mode,
+            Task::BuiltIn,
         );
         assert!(text.contains(&issue.url));
+        assert!(text.contains("- Key: forge:acme/home-server#40\n"));
+        assert!(text.contains(&format!("- Mode: {name}\n")));
         assert!(text.contains("Ingest ring data."));
         assert!(text.contains("Scope review."));
         assert!(text.contains("## Comments (1)"));
@@ -363,7 +391,68 @@ fn briefs_preserve_modes_threads_and_approval_gates() {
         assert!(text.contains("tissue --close forge:acme/home-server#40"));
         assert_eq!(text.contains("agree the scope with the user"), !ready);
         assert_eq!(text.contains("Do the work that the issue asks for"), ready);
+
+        // With brief_instruction, the brief holds the data and the instruction only.
+        let instruction = "Read /skills/issue-handoff/SKILL.md and follow it.";
+        let text = agent::brief_text(
+            &issue,
+            std::slice::from_ref(&comment),
+            Path::new("/repo"),
+            mode,
+            Task::Instruction(instruction),
+        );
+        assert!(text.contains(&issue.url));
+        assert!(text.contains("- Key: forge:acme/home-server#40\n"));
+        assert!(text.contains(&format!("- Mode: {name}\n")));
+        assert!(text.contains("- Local checkout: /repo\n"));
+        assert!(text.contains("Ingest ring data."));
+        assert!(text.contains("Scope review."));
+        assert!(
+            text.ends_with("## Your task\n\nRead /skills/issue-handoff/SKILL.md and follow it.\n")
+        );
+        assert!(!text.contains("tissue --comment"));
+        assert!(!text.contains("tissue --close"));
+        assert!(!text.contains("agree the scope"));
+        assert!(!text.contains("Do the work"));
     }
+    // write_brief takes the mode from ready_labels and the task from the config.
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().display();
+    let scope_text = "agree the scope with the user";
+    let work_text = "Do the work that the issue asks for";
+    let instruction = "## Your task\n\nFollow /s.md.\n";
+    let instructed = "brief_instruction='Follow /s.md.'\n";
+    let specced = "ready_labels=['specced']\n";
+    for (extra, label, mode, task) in [
+        ("", None, "scope", scope_text),
+        ("", Some("ready"), "ready", work_text),
+        (specced, Some("ready"), "scope", scope_text),
+        (specced, Some("specced"), "ready", work_text),
+        (instructed, None, "scope", instruction),
+        (instructed, Some("ready"), "ready", instruction),
+    ] {
+        let config = config::parse(
+            &format!("{MINIMAL}[agent]\nworkspace_root='{root}'\n{extra}"),
+            None,
+        )
+        .unwrap();
+        let mut subject = issue.clone();
+        subject.labels = label.into_iter().map(String::from).collect();
+        let path = agent::write_brief(&subject, &[], &config, Path::new("/repo")).unwrap();
+        assert!(path.starts_with(temp.path().join("tmp/tissue")));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains(&format!("- Mode: {mode}\n")),
+            "{extra} {label:?}"
+        );
+        assert!(text.contains(task), "{extra} {label:?}");
+        assert_eq!(text.contains("tissue --close"), task != instruction);
+    }
+    let mut labelled = issue.clone();
+    labelled.labels = vec!["Ready".into()];
+    let ready_labels = vec!["ready".to_owned()];
+    assert_eq!(Mode::of(&issue, &ready_labels), Mode::Scope);
+    assert_eq!(Mode::of(&labelled, &ready_labels), Mode::Ready);
     assert!(!agent::is_ready(&issue, &["ready".into()]));
     let mut issue = issue;
     issue.labels = vec!["Ready".into()];

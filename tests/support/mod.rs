@@ -29,6 +29,18 @@ impl Request {
     }
 }
 
+/// Reads once, and retries when a signal interrupts the call. The tests spawn
+/// child processes, so a SIGCHLD can arrive during a blocking read.
+fn read(stream: &mut impl Read, buffer: &mut [u8]) -> usize {
+    loop {
+        match stream.read(buffer) {
+            Ok(count) => return count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => panic!("test server read failed: {error}"),
+        }
+    }
+}
+
 pub struct Server {
     pub url: String,
     pub requests: Arc<Mutex<Vec<Request>>>,
@@ -49,6 +61,7 @@ impl Server {
             while !thread_stop.load(Ordering::Relaxed) {
                 let (mut stream, _) = match listener.accept() {
                     Ok(pair) => pair,
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));
                         continue;
@@ -61,7 +74,7 @@ impl Server {
                 let mut data = vec![];
                 let mut buffer = [0; 4096];
                 let boundary = loop {
-                    let count = stream.read(&mut buffer).unwrap();
+                    let count = read(&mut stream, &mut buffer);
                     if count == 0 {
                         break None;
                     }
@@ -87,7 +100,7 @@ impl Server {
                     .map(|v| v.parse().unwrap())
                     .unwrap_or(0);
                 while data.len() < boundary + size {
-                    let count = stream.read(&mut buffer).unwrap();
+                    let count = read(&mut stream, &mut buffer);
                     assert!(count > 0);
                     data.extend_from_slice(&buffer[..count]);
                 }

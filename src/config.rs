@@ -34,6 +34,8 @@ pub struct Config {
     pub harnesses: Vec<Harness>,
     pub default_harness: String,
     pub ready_labels: Vec<String>,
+    /// Replaces the built-in task text of the brief when set.
+    pub brief_instruction: Option<String>,
     pub workspace_root: PathBuf,
     pub repo_paths: BTreeMap<String, String>,
     pub repo_forges: BTreeMap<String, String>,
@@ -247,6 +249,16 @@ pub fn parse(text: &str, path: Option<PathBuf>) -> Result<Config> {
             .into_iter()
             .map(|s| s.to_lowercase())
             .collect(),
+        brief_instruction: match agent.get("brief_instruction") {
+            None => None,
+            Some(_) => {
+                let instruction = string(agent, "brief_instruction", "")?;
+                if instruction.trim().is_empty() {
+                    bail!("{source}: agent.brief_instruction must not be empty");
+                }
+                Some(instruction)
+            }
+        },
         workspace_root: match agent.get("workspace_root") {
             Some(_) => expand_home(&string(agent, "workspace_root", "")?),
             None => data_dir(),
