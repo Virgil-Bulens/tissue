@@ -197,6 +197,72 @@ async fn refuses_a_worktree_on_another_branch() {
 }
 
 #[tokio::test]
+async fn switches_a_clean_published_worktree_back_to_its_branch() {
+    let temp = tempfile::tempdir().unwrap();
+    let (repo, _) = repository(temp.path()).await;
+    let root = temp.path().join("worktrees");
+    let path = worktree::ensure(&repo, &issue(), &root).await.unwrap();
+    git(&path, &["switch", "-q", "-c", "other"]).await.unwrap();
+    fs::write(path.join("other"), "work").unwrap();
+    git(&path, &["add", "."]).await.unwrap();
+    git(&path, &["commit", "-q", "-m", "other work"])
+        .await
+        .unwrap();
+    git(&path, &["push", "-q", "-u", "origin", "other"])
+        .await
+        .unwrap();
+    assert_eq!(
+        worktree::ensure(&repo, &issue(), &root).await.unwrap(),
+        path
+    );
+    assert_eq!(branch(&path).await, "issue/owner-repo-13");
+    assert!(!path.join("other").exists());
+    // The other branch stays.
+    assert!(
+        !git(&repo, &["branch", "--list", "other"])
+            .await
+            .unwrap()
+            .trim()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn keeps_a_worktree_on_another_branch_with_unpublished_work() {
+    let temp = tempfile::tempdir().unwrap();
+    let (repo, _) = repository(temp.path()).await;
+    let root = temp.path().join("worktrees");
+    let path = worktree::ensure(&repo, &issue(), &root).await.unwrap();
+    git(&path, &["switch", "-q", "-c", "other"]).await.unwrap();
+
+    fs::write(path.join("dirty"), "wip").unwrap();
+    let error = worktree::ensure(&repo, &issue(), &root)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("uncommitted"), "{error}");
+    assert_eq!(branch(&path).await, "other");
+
+    git(&path, &["add", "."]).await.unwrap();
+    git(&path, &["commit", "-q", "-m", "unpublished"])
+        .await
+        .unwrap();
+    let error = worktree::ensure(&repo, &issue(), &root)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("on no remote"), "{error}");
+    assert_eq!(branch(&path).await, "other");
+
+    // A worktree on another branch is never removed, even when it is clean.
+    git(&path, &["push", "-q", "-u", "origin", "other"])
+        .await
+        .unwrap();
+    assert!(worktree::remove(&repo, &issue(), &root).await.is_err());
+    assert!(path.is_dir());
+}
+
+#[tokio::test]
 async fn fetch_failure_is_explicit() {
     let temp = tempfile::tempdir().unwrap();
     let (repo, _) = repository(temp.path()).await;

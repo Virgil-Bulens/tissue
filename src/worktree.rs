@@ -61,26 +61,88 @@ fn candidates(repo: &Path, issue: &Issue, root: &Path) -> [(PathBuf, String); 3]
     ]
 }
 
+/// A directory on a candidate path, with the branch that it must have and
+/// the branch that it has.
+struct Found {
+    path: PathBuf,
+    expected: String,
+    actual: String,
+}
+
+/// The first candidate path that is a directory.
+async fn locate(repo: &Path, issue: &Issue, root: &Path) -> Result<Option<Found>> {
+    for (path, expected) in candidates(repo, issue, root) {
+        if !path.is_dir() {
+            continue;
+        }
+        let actual = git(&path, &["branch", "--show-current"])
+            .await?
+            .trim()
+            .to_owned();
+        return Ok(Some(Found {
+            path,
+            expected,
+            actual,
+        }));
+    }
+    Ok(None)
+}
+
+fn foreign(found: &Found, issue: &Issue) -> String {
+    format!(
+        "{} is on branch {:?}, not {:?}; it is not the worktree of {}",
+        found.path.display(),
+        found.actual,
+        found.expected,
+        issue.key()
+    )
+}
+
 /// The worktree of `issue`, if one exists. A directory on a candidate path
 /// with another branch belongs to something else, so this fails instead of
 /// returning it.
 async fn existing(repo: &Path, issue: &Issue, root: &Path) -> Result<Option<PathBuf>> {
-    for (path, branch) in candidates(repo, issue, root) {
-        if !path.is_dir() {
-            continue;
-        }
-        let actual = git(&path, &["branch", "--show-current"]).await?;
-        if actual.trim() != branch {
-            bail!(
-                "{} is on branch {:?}, not {branch:?}; it is not the worktree of {}",
-                path.display(),
-                actual.trim(),
-                issue.key()
-            );
-        }
-        return Ok(Some(path));
+    match locate(repo, issue, root).await? {
+        None => Ok(None),
+        Some(found) if found.actual == found.expected => Ok(Some(found.path)),
+        Some(found) => bail!("{}", foreign(&found, issue)),
     }
-    Ok(None)
+}
+
+/// Switch the worktree of `issue` back to its own branch, after an agent
+/// switched it to another branch. The switch loses no work: the worktree
+/// must have no uncommitted changes, and each commit of `HEAD` must be on a
+/// remote. Otherwise this fails and changes nothing.
+async fn switch_back(found: &Found, issue: &Issue) -> Result<()> {
+    assert_ne!(found.actual, found.expected);
+    let path = &found.path;
+    if !git(path, &["status", "--porcelain"])
+        .await?
+        .trim()
+        .is_empty()
+    {
+        bail!("{}, and it has uncommitted changes", foreign(found, issue));
+    }
+    let unpublished: u64 = git(path, &["rev-list", "--count", "HEAD", "--not", "--remotes"])
+        .await?
+        .trim()
+        .parse()?;
+    if unpublished > 0 {
+        bail!(
+            "{}, and {unpublished} of its commits are on no remote",
+            foreign(found, issue)
+        );
+    }
+    git(path, &["switch", "--quiet", &found.expected])
+        .await
+        .with_context(|| foreign(found, issue))?;
+    let actual = git(path, &["branch", "--show-current"]).await?;
+    assert_eq!(
+        actual.trim(),
+        found.expected,
+        "git switch left another branch"
+    );
+    Ok(())
 }
 
 pub async fn git(repo: &Path, args: &[&str]) -> Result<String> {
@@ -91,8 +153,11 @@ pub async fn git(repo: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub async fn ensure(repo: &Path, issue: &Issue, root: &Path) -> Result<PathBuf> {
-    if let Some(path) = existing(repo, issue, root).await? {
-        return Ok(path);
+    if let Some(found) = locate(repo, issue, root).await? {
+        if found.actual != found.expected {
+            switch_back(&found, issue).await?;
+        }
+        return Ok(found.path);
     }
     let branch = branch_name(issue);
     let path = worktree_path(issue, root);

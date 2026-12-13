@@ -48,9 +48,15 @@ worktree in `<workspace_root>/worktrees/`, named
 repositories can have the same issue number.
 
 A worktree that already exists is reused. A re-spawn of the same issue picks
-up the agent's earlier work instead of starting over. `tissue` reuses or
-removes a worktree only when it is on the expected branch. Otherwise it
-stops with an error.
+up the agent's earlier work instead of starting over. `tissue` removes a
+worktree only when it is on the expected branch. Otherwise it stops with an
+error.
+
+An agent can switch its worktree to another branch. On the next handoff,
+`tissue` switches the worktree back to the issue branch when this loses no
+work: the worktree has no uncommitted changes, and each commit of its
+current branch is on a remote. Otherwise it stops with an error. The other
+branch stays.
 
 A legacy worktree, named `<checkout>-issue-<number>` on branch
 `issue/<number>`, is reused until `tissue` removes it.
