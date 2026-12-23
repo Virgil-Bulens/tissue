@@ -54,6 +54,7 @@ impl Session {
         command.env("XDG_CONFIG_HOME", dir.join("user-config"));
         command.env("XDG_STATE_HOME", dir.join("state"));
         command.env("HERDR_WORKSPACE_ID", "");
+        command.env("REX_BLOCK", "");
         for (key, value) in env {
             command.env(key, value);
         }
@@ -416,6 +417,11 @@ fn agent_handoff_reuses_or_creates_repository_workspace_with_full_briefs() {
         let links: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(state).unwrap()).unwrap();
         assert_eq!(links["forge:owner/repo#1"]["harness"], "pi");
+        assert_eq!(links["forge:owner/repo#1"]["backend"], "herdr");
+        assert_eq!(
+            links["forge:owner/repo#1"]["session_id"],
+            if existing { "w3" } else { "w7" }
+        );
         let brief =
             fs::read_to_string(links["forge:owner/repo#1"]["brief"].as_str().unwrap()).unwrap();
         assert!(brief.contains("First thread entry.") && brief.contains("Full thread later."));
@@ -448,6 +454,255 @@ fn agent_handoff_reuses_or_creates_repository_workspace_with_full_briefs() {
             "workspace focus {workspace}\ntab focus {workspace}:"
         )));
     }
+}
+
+/// A git checkout of `owner/repo`, a `bin` directory with the fake
+/// multiplexers, and a configuration with two harnesses.
+fn handoff_fixture(dir: &Path, server: &Server) {
+    let repo = dir.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.com"]);
+    fs::write(repo.join("README"), "initial").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let remote = dir.join("origin.git");
+    let remote = remote.to_str().unwrap();
+    git(dir, &["init", "-q", "--bare", "-b", "main", remote]);
+    git(&repo, &["remote", "add", "origin", remote]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).unwrap();
+    for (name, script) in [
+        ("herdr", include_str!("fixtures/herdr")),
+        ("rex", include_str!("fixtures/rex")),
+    ] {
+        fs::write(bin.join(name), script).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let config = format!(
+        "{}[agent]\ndefault='pi'\nworkspace_root='{}'\n[agent.harnesses.claude]\ncommand='claude {{prompt}}'\n[agent.harnesses.pi]\ncommand='pi {{prompt}}'\n[repos]\n'owner/repo'='{}'\n",
+        server.config("forgejo"),
+        dir.display(),
+        repo.display()
+    );
+    fs::write(dir.join("config.toml"), config).unwrap();
+}
+
+/// The environment of a tissue in a Rex block. The Rex server can start in a
+/// herdr pane, so each block can also have the herdr variables.
+fn rex_env(dir: &Path, existing: bool) -> Vec<(&'static str, String)> {
+    vec![
+        ("REX_BLOCK", "block:self".into()),
+        ("HERDR_WORKSPACE_ID", "w0".into()),
+        ("REX_TEST_LOG", dir.join("rex.log").display().to_string()),
+        (
+            "HERDR_TEST_LOG",
+            dir.join("herdr.log").display().to_string(),
+        ),
+        ("HERDR_TEST_EXISTING", "yes".into()),
+        (
+            "REX_TEST_EXISTING",
+            if existing { "yes" } else { "no" }.into(),
+        ),
+        (
+            "PATH",
+            format!(
+                "{}:{}",
+                dir.join("bin").display(),
+                std::env::var("PATH").unwrap()
+            ),
+        ),
+        ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
+    ]
+}
+
+fn rex_handoff(existing: bool) {
+    let server = server(true);
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    handoff_fixture(dir, &server);
+    let mut session = Session::start(dir, &rex_env(dir, existing));
+    session.until(|| session.screen().contains("Full thread later."));
+    session.send("a");
+    let state = dir.join("state/tissue/links.json");
+    session.until(|| state.exists());
+    session.until(|| session.screen().contains("Agent (pi)"));
+    session.send("g");
+    session.finish();
+
+    let links: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(state).unwrap()).unwrap();
+    let link = &links["forge:owner/repo#1"];
+    let (tab, pane) = if existing {
+        ("window:tab-d4e5f6", "block:tab")
+    } else {
+        ("window:new-a1b2c3", "block:new")
+    };
+    assert_eq!(link["backend"], "rex");
+    assert_eq!(
+        link["session_id"],
+        "session:01a2a28f-46b7-7000-bb6c-96adf02fd29e"
+    );
+    assert_eq!(link["tab_id"], tab);
+    assert_eq!(link["pane_id"], pane);
+
+    let calls = fs::read_to_string(dir.join("rex.log")).unwrap();
+    let worktree = dir.join("worktrees/owner-repo-issue-1");
+    let worktree = worktree.display();
+    if existing {
+        assert!(calls.contains(&format!(
+            "window new #1 Issue 1 -s session:01a2a28f-46b7-7000-bb6c-96adf02fd29e -c {worktree} --env TISSUE_ISSUE=forge:owner/repo#1 --focus=false --json"
+        )));
+        assert!(!calls.lines().any(|call| call.starts_with("new ")));
+    } else {
+        assert!(calls.contains(&format!(
+            "new owner/repo -c {worktree} --window #1 Issue 1 --env TISSUE_ISSUE=forge:owner/repo#1 --json"
+        )));
+        assert!(!calls.contains("window new"));
+    }
+    let calls: Vec<_> = calls.lines().collect();
+    let send = calls
+        .iter()
+        .position(|call| call.starts_with(&format!("send -s {pane} -b {pane} ")))
+        .unwrap();
+    assert!(calls[send].contains("-- pi 'Read "), "{}", calls[send]);
+    // A badge poll can run between the two calls.
+    let enter = calls
+        .iter()
+        .position(|call| call.starts_with(&format!("send-key -s {pane} -b {pane} ")))
+        .unwrap();
+    assert!(send < enter && calls[enter].ends_with(" enter"));
+    assert!(calls.contains(&format!("focus -s {pane} {pane} --autostart=false").as_str()));
+    assert!(!dir.join("herdr.log").exists());
+}
+
+#[test]
+fn rex_handoff_opens_a_window_in_the_session_of_the_repository() {
+    rex_handoff(true);
+}
+
+#[test]
+fn rex_handoff_creates_the_session_of_the_repository() {
+    rex_handoff(false);
+}
+
+#[test]
+fn rex_shows_the_most_urgent_state_and_asks_once_for_a_closed_block() {
+    let server = server(true);
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    handoff_fixture(dir, &server);
+    fs::create_dir_all(dir.join("state/tissue")).unwrap();
+    let link = |backend: &str, pane: &str| json!({"issue_key":"k","backend":backend,"session_id":"s","pane_id":pane,"tab_id":"t","brief":"b","created":"c"});
+    fs::write(
+        dir.join("state/tissue/links.json"),
+        json!({
+            "forge:owner/repo#1": link("rex", "block:live"),
+            "forge:owner/repo#2": link("rex", "block:gone"),
+            "forge:owner/repo#3": link("herdr", "w3:p4"),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut session = Session::start(dir, &rex_env(dir, true));
+    session.until(|| session.screen().contains('▲'));
+    let polls = |pane: &str| {
+        fs::read_to_string(dir.join("rex.log"))
+            .unwrap()
+            .lines()
+            .filter(|call| call.starts_with(&format!("block call -s {pane} -b {pane} ")))
+            .count()
+    };
+    session.until(|| polls("block:live") == 2);
+    session.send("q");
+    session.finish();
+    assert_eq!(polls("block:gone"), 1);
+    assert!(!dir.join("herdr.log").exists());
+}
+
+/// A link from tissue 0.21 has no backend and no session. It goes to herdr,
+/// also from Rex, and herdr gives the workspace of the tab.
+#[test]
+fn a_legacy_link_goes_to_the_herdr_tab() {
+    let server = server(true);
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    handoff_fixture(dir, &server);
+    fs::create_dir_all(dir.join("state/tissue")).unwrap();
+    fs::write(
+        dir.join("state/tissue/links.json"),
+        r#"{"forge:owner/repo#1":{"issue_key":"forge:owner/repo#1","pane_id":"w5:p2","tab_id":"w5:t2","brief":"b","created":"c"}}"#,
+    )
+    .unwrap();
+    let mut session = Session::start(dir, &rex_env(dir, true));
+    session.until(|| session.screen().contains("Full thread later."));
+    session.send("g");
+    let log = dir.join("herdr.log");
+    session.until(|| {
+        fs::read_to_string(&log)
+            .is_ok_and(|calls| calls == "tab get w5:t2\nworkspace focus w5\ntab focus w5:t2\n")
+    });
+    session.send("q");
+    session.finish();
+}
+
+#[test]
+fn one_failed_block_keeps_the_badges_of_the_others() {
+    let server = server(true);
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    handoff_fixture(dir, &server);
+    fs::create_dir_all(dir.join("state/tissue")).unwrap();
+    let link = |pane: &str| json!({"issue_key":"k","backend":"rex","session_id":"s","pane_id":pane,"tab_id":"t","brief":"b","created":"c"});
+    fs::write(
+        dir.join("state/tissue/links.json"),
+        json!({
+            "forge:owner/repo#1": link("block:live"),
+            "forge:owner/repo#2": link("block:broken"),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut session = Session::start(dir, &rex_env(dir, true));
+    session.until(|| session.screen().contains("Agent status failed"));
+    session.until(|| session.screen().contains('▲'));
+    session.send("q");
+    session.finish();
+}
+
+#[test]
+fn a_harness_command_can_have_more_than_one_line() {
+    let server = server(true);
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    handoff_fixture(dir, &server);
+    let path = dir.join("config.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    let config = config.replace("command='pi {prompt}'", "command=\"cd .\\npi {prompt}\"");
+    fs::write(&path, config).unwrap();
+    let mut session = Session::start(dir, &rex_env(dir, true));
+    session.until(|| session.screen().contains("Full thread later."));
+    session.send("a");
+    session.until(|| session.screen().contains("Agent (pi)"));
+    session.send("q");
+    session.finish();
+    let calls = fs::read_to_string(dir.join("rex.log")).unwrap();
+    assert!(calls.contains("-- cd .\npi 'Read "));
+}
+
+#[test]
+fn a_handoff_outside_rex_and_herdr_names_both() {
+    let server = server(true);
+    let temp = tempfile::tempdir().unwrap();
+    handoff_fixture(temp.path(), &server);
+    let mut session = Session::start(temp.path(), &[]);
+    session.until(|| session.screen().contains("Full thread later."));
+    session.send("a");
+    session.until(|| session.screen().contains("Not running inside Rex or herdr"));
+    session.send("q");
+    session.finish();
 }
 
 #[test]

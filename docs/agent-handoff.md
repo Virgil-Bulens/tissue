@@ -1,8 +1,9 @@
 # Agent handoff
 
-`tissue` can start a coding agent on an issue. The agent runs in a new tab of
-[herdr](https://github.com/herdrdev/herdr), the terminal multiplexer. Run
-`tissue` inside a herdr session to use this feature.
+`tissue` can start a coding agent on an issue. The agent runs in a new tab of a
+terminal multiplexer: [Rex](https://www.superlogical.com/rex) or
+[herdr](https://github.com/herdrdev/herdr). Run `tissue` inside a Rex or herdr
+session to use this feature. See [Rex or herdr](#rex-or-herdr).
 
 ## Overview
 
@@ -13,7 +14,8 @@ harness first. `tissue` then does six things:
 2. Writes a brief to `<workspace_root>/tmp/tissue/`. The brief holds the issue
    body, every comment, the URL, and the path of the worktree. See
    [Brief format](#brief-format).
-3. Finds the herdr space of the repository, and creates it when it is absent.
+3. Finds the space of the repository, and creates it when it is absent. A space
+   is a Rex session or a herdr workspace.
 4. Creates a tab in that space. The working directory is the worktree.
 5. Runs the command of the harness in the tab. The command tells the agent to
    read the brief, and gives it the task. See [The task](#the-task).
@@ -23,8 +25,16 @@ harness first. `tissue` then does six things:
 the worktrees. The default is `$XDG_DATA_HOME/tissue`, or `~/.local/share/tissue`
 when `XDG_DATA_HOME` is not set.
 
-The list polls `herdr agent list` every five seconds. It shows `working`,
-`blocked`, `idle`, or `done` next to each issue that has an agent.
+The list reads the state of the agents every five seconds. It shows a badge next
+to each issue that has an agent:
+
+| Badge | State |
+|---|---|
+| `●` | `working` |
+| `▲` | `blocked`: the agent waits for you |
+| `○` | `idle` |
+| `✓` | `done` |
+| `✗` | `error`, in Rex only |
 
 The brief file carries the prompt, because a shell command line cannot carry a
 long issue body without quoting problems. The brief also stays on disk as a
@@ -37,6 +47,36 @@ token. An unmapped repository goes to `<workspace_root>/repos/<name>`, and
 `tissue` records that path under `[repos]` and the forge under
 `[repo_forge]`. If that directory already holds another repository,
 `tissue` stops with an error.
+
+## Rex or herdr
+
+`tissue` selects the multiplexer from the environment:
+
+| Variable | Multiplexer |
+|---|---|
+| `REX_BLOCK` | Rex |
+| `HERDR_WORKSPACE_ID` | herdr |
+
+If both variables are set, `tissue` uses Rex. If a Rex server starts in a herdr
+pane, each Rex terminal also gets the herdr variables.
+
+| | Rex | herdr |
+|---|---|---|
+| Space of the repository | A session with the label `owner/name` | A workspace with the label `owner/name` |
+| Source of the badge | The block method `program_status` | `herdr agent list` |
+| Agents with a badge | An agent that reports its state with OSC 7501, such as Claude Code or pi | An agent that herdr tracks |
+
+`tissue` saves each link in `$XDG_STATE_HOME/tissue/links.json`, or
+`~/.local/state/tissue/links.json`. The `backend` field of a link names its
+multiplexer, so Rex links and herdr links can exist together:
+
+- `g` goes to the agent in the multiplexer of its link.
+- The list shows badges only for the agents in the multiplexer that `tissue`
+  runs in.
+- A link without a `backend` field is a herdr link.
+
+In Rex, `g` makes the tab of the agent the active tab of its session. It does not
+change the session that the Rex app shows. Select the session in the app.
 
 ## One branch per issue
 
@@ -72,16 +112,16 @@ it, such as after a merge.
 
 ## One space per repository
 
-The agent tab never opens beside `tissue`. It opens in the herdr workspace of
-the repository, so the work of one repository stays in one place.
+The agent tab never opens beside `tissue`. It opens in the space of the
+repository, so the work of one repository stays in one place.
 
-The label of the workspace is the full `owner/name` of the repository, such as
-`acme/api`. `tissue` reads `herdr workspace list` and matches that
-label. A match takes a new tab. No match creates the workspace, and the root
-tab of the new workspace takes the agent, so no empty tab stays behind.
+The label of the space is the full `owner/name` of the repository, such as
+`acme/api`. `tissue` lists the spaces and matches that label. A match takes a
+new tab. No match creates the space, and the first tab of the new space takes
+the agent, so no empty tab stays behind.
 
-The spawn does not move your focus. You stay in the list. Press `g` to jump to
-the agent.
+The spawn does not move your focus. You stay in the list. Press `g` to go to
+the agent. In Rex, then select the session of the repository in the app.
 
 ## Pick the harness
 
@@ -119,8 +159,8 @@ becomes one harness, named `default`.
 `tissue` does not know what a harness needs. If a harness must get the
 workspace instructions, put the flags for them in its `command`.
 
-The status badge comes from `herdr agent list`. A harness that herdr does not
-track gets no badge.
+A harness that does not report its state gets no badge. See
+[Rex or herdr](#rex-or-herdr).
 
 ## Brief format
 

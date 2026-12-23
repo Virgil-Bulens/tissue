@@ -2,7 +2,7 @@
 # The crates.io name "tissue" belongs to another crate. The library and the
 # binary keep the name tissue.
 name = "tissue-inbox"
-version = "0.21.1"
+version = "0.22.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Terminal issue inbox for Forgejo, Gitea, Codeberg, and GitHub, with agent handoff"

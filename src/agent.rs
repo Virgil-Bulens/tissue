@@ -1,15 +1,15 @@
 use crate::{
     config::{self, Config, Harness},
     models::{Comment, Issue},
+    mux::{Backend, NewTab, Tab},
     process, worktree,
 };
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
-    collections::BTreeMap,
-    env, fs,
+    collections::{BTreeMap, BTreeSet},
+    fs,
     io::Write,
     path::{Path, PathBuf},
 };
@@ -17,6 +17,12 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
     pub issue_key: String,
+    #[serde(default)]
+    pub backend: Backend,
+    /// The herdr workspace or the Rex session. Empty in a link from tissue
+    /// 0.21 or earlier.
+    #[serde(default)]
+    pub session_id: String,
     pub pane_id: String,
     pub tab_id: String,
     pub brief: String,
@@ -25,28 +31,20 @@ pub struct Link {
     pub harness: String,
 }
 
-pub fn in_herdr() -> bool {
-    env::var_os("HERDR_WORKSPACE_ID").is_some_and(|s| !s.is_empty())
+/// The multiplexer that tissue runs in, or the error for the user.
+pub fn backend() -> Result<Backend> {
+    Backend::current()
+        .context("Not running inside Rex or herdr. Start tissue from a Rex or herdr pane.")
 }
 
-async fn herdr(args: &[&str]) -> Result<Value> {
-    let text = process::run("herdr", args, 20).await?;
-    if text.trim().is_empty() {
-        return Ok(serde_json::json!({}));
-    }
-    serde_json::from_str(&text).context("herdr returned no JSON")
-}
-
-pub fn workspace_of(tab: &str) -> Option<&str> {
-    tab.split_once(':').map(|(workspace, _)| workspace)
-}
-
+/// Goes to the agent, in the multiplexer that runs it.
 pub async fn focus(link: &Link) -> Result<()> {
-    if let Some(workspace) = workspace_of(&link.tab_id) {
-        herdr(&["workspace", "focus", workspace]).await?;
-    }
-    herdr(&["tab", "focus", &link.tab_id]).await?;
-    Ok(())
+    let tab = Tab {
+        session_id: link.session_id.clone(),
+        tab_id: link.tab_id.clone(),
+        pane_id: link.pane_id.clone(),
+    };
+    link.backend.focus(&tab).await
 }
 
 pub fn slug(text: &str, limit: usize) -> String {
@@ -274,69 +272,6 @@ pub fn build_command(template: &str, brief: &Path, task: Task) -> Result<String>
     Ok(template.replace("{prompt}", &quoted))
 }
 
-fn tab_ids(value: &Value) -> Result<(String, String)> {
-    let result = &value["result"];
-    Ok((
-        result["root_pane"]["pane_id"]
-            .as_str()
-            .context("herdr returned no pane")?
-            .into(),
-        result["tab"]["tab_id"]
-            .as_str()
-            .context("herdr returned no tab")?
-            .into(),
-    ))
-}
-
-pub async fn open_tab(issue: &Issue, cwd: &Path) -> Result<(String, String)> {
-    let payload = herdr(&["workspace", "list"]).await?;
-    let workspaces = payload["result"]["workspaces"]
-        .as_array()
-        .context("herdr returned no workspace list")?;
-    let workspace = workspaces
-        .iter()
-        .find(|w| w["label"].as_str() == Some(&issue.repo))
-        .and_then(|w| w["workspace_id"].as_str());
-    let label = tab_label(issue, 32);
-    let env = format!("TISSUE_ISSUE={}", issue.key());
-    let cwd = cwd.to_string_lossy();
-    if let Some(workspace) = workspace {
-        tab_ids(
-            &herdr(&[
-                "tab",
-                "create",
-                "--workspace",
-                workspace,
-                "--cwd",
-                &cwd,
-                "--label",
-                &label,
-                "--env",
-                &env,
-                "--no-focus",
-            ])
-            .await?,
-        )
-    } else {
-        let ids = tab_ids(
-            &herdr(&[
-                "workspace",
-                "create",
-                "--cwd",
-                &cwd,
-                "--label",
-                &issue.repo,
-                "--env",
-                &env,
-                "--no-focus",
-            ])
-            .await?,
-        )?;
-        herdr(&["tab", "rename", &ids.1, &label]).await?;
-        Ok(ids)
-    }
-}
-
 pub fn load_links(path: &Path) -> Result<BTreeMap<String, Link>> {
     match fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text)
@@ -415,9 +350,7 @@ pub async fn spawn(
     config: &Config,
     harness: &Harness,
 ) -> Result<Link> {
-    if !in_herdr() {
-        bail!("Not running inside herdr. Start tissue from a herdr pane.");
-    }
+    let backend = backend()?;
     load_links(&config::state_path())?;
     // Check the template before cloning, or creating a worktree or a tab.
     let task = Task::from_config(config);
@@ -425,18 +358,22 @@ pub async fn spawn(
     let repo = checkout(config, issue).await?;
     let cwd = worktree::ensure(&repo, issue, &config.worktree_root()).await?;
     let brief = write_brief(issue, comments, config, &cwd)?;
-    let (pane_id, tab_id) = open_tab(issue, &cwd).await?;
-    herdr(&[
-        "pane",
-        "run",
-        &pane_id,
-        &build_command(&harness.command, &brief, task)?,
-    ])
-    .await?;
+    let tab = backend
+        .open_tab(NewTab {
+            session: &issue.repo,
+            label: &tab_label(issue, 32),
+            cwd: &cwd,
+            env: &format!("TISSUE_ISSUE={}", issue.key()),
+        })
+        .await?;
+    let command = build_command(&harness.command, &brief, task)?;
+    backend.run(&tab.pane_id, &command).await?;
     let link = Link {
         issue_key: issue.key(),
-        pane_id,
-        tab_id,
+        backend,
+        session_id: tab.session_id,
+        pane_id: tab.pane_id,
+        tab_id: tab.tab_id,
         brief: brief.display().to_string(),
         created: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
         harness: harness.name.clone(),
@@ -445,27 +382,38 @@ pub async fn spawn(
     Ok(link)
 }
 
-pub async fn badges() -> Result<BTreeMap<String, String>> {
-    if !in_herdr() {
-        return Ok(BTreeMap::new());
-    }
-    let payload = herdr(&["agent", "list"]).await?;
-    let agents = payload["result"]["agents"]
-        .as_array()
-        .context("herdr returned no agent list")?;
-    let live: BTreeMap<_, _> = agents
-        .iter()
-        .filter_map(|a| {
-            a["pane_id"].as_str().map(|pane| {
-                (
-                    pane.to_owned(),
-                    a["agent_status"].as_str().unwrap_or("unknown").to_owned(),
-                )
-            })
-        })
-        .collect();
-    Ok(load_links(&config::state_path())?
+/// The result of one badge poll.
+#[derive(Debug, Default)]
+pub struct Badges {
+    /// The agent state of each issue key that has one.
+    pub states: BTreeMap<String, String>,
+    /// The panes that are closed. A closed pane does not come back, so the
+    /// next poll takes this set and does not ask for them again.
+    pub gone: BTreeSet<String>,
+    /// The first error of a single pane.
+    pub failed: Option<anyhow::Error>,
+}
+
+/// Reads the agent states from the multiplexer that tissue runs in. An agent
+/// in the other multiplexer gets no badge.
+pub async fn badges(mut gone: BTreeSet<String>) -> Result<Badges> {
+    let Some(backend) = Backend::current() else {
+        return Ok(Badges::default());
+    };
+    let links: Vec<_> = load_links(&config::state_path())?
         .into_iter()
-        .filter_map(|(key, link)| live.get(&link.pane_id).map(|status| (key, status.clone())))
-        .collect())
+        .filter(|(_, link)| link.backend == backend && !gone.contains(&link.pane_id))
+        .collect();
+    let panes = links.iter().map(|(_, link)| link.pane_id.clone()).collect();
+    let found = backend.states(panes).await?;
+    gone.extend(found.gone);
+    let states = links
+        .into_iter()
+        .filter_map(|(key, link)| Some((key, found.live.get(&link.pane_id)?.clone())))
+        .collect();
+    Ok(Badges {
+        states,
+        gone,
+        failed: found.failed,
+    })
 }

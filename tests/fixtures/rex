@@ -1,0 +1,39 @@
+#!/bin/sh
+# A fake Rex CLI. The JSON shapes are from Rex 1.0.1.
+printf '%s\n' "$*" >> "$REX_TEST_LOG"
+session=session:01a2a28f-46b7-7000-bb6c-96adf02fd29e
+case "$*" in
+  *"--autostart=false"*) ;;
+  *) echo "the call can start a server" >&2; exit 2 ;;
+esac
+# In a Rex block, a target without -s must be in the session of that block.
+case "$1 $2" in
+  "send -s" | "send-key -s" | "focus -s" | "block call") ;;
+  "send "* | "send-key "* | "focus "*) echo "Error: block target not found" >&2; exit 3 ;;
+esac
+case "$*" in
+  "block call -s "*) ;;
+  "block call"*) echo "Error: block target not found" >&2; exit 3 ;;
+esac
+case "$1 $2" in
+  "ls --json")
+    if [ "$REX_TEST_EXISTING" = "yes" ]; then
+      printf '{"sessions":[{"session_id":"session:other"},{"session_id":"%s","label":"owner/repo"}]}\n' "$session"
+    else
+      printf '%s\n' '{"sessions":[{"session_id":"session:other","label":"workspace"}]}'
+    fi
+    ;;
+  "new "*)
+    printf '{"session_id":"%s","initial_windows":[{"window_id":"window:new-a1b2c3","block_ids":["block:new"],"revision":1}]}\n' "$session"
+    ;;
+  "window new")
+    printf '%s\n' '{"window_id":"window:tab-d4e5f6","block_ids":["block:tab"],"revision":2}'
+    ;;
+  "block call")
+    case "$*" in
+      *"block:gone"*) echo 'Error: block target "block:gone" not found' >&2; exit 3 ;;
+      *"block:broken"*) echo "Error: the request timed out" >&2; exit 1 ;;
+      *) printf '%s\n' '{"records":[{"state":"idle","updated_at":"2026-12-23T12:00:00Z"},{"id":"worker","state":"blocked","kind":"permission","updated_at":"2026-12-23T12:00:00Z"}]}' ;;
+    esac
+    ;;
+esac

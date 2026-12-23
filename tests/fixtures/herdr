@@ -9,10 +9,13 @@ case "$1 $2" in
     fi
     ;;
   "workspace create")
-    printf '%s\n' '{"result":{"tab":{"tab_id":"w7:t1"},"root_pane":{"pane_id":"w7:p1"}}}'
+    printf '%s\n' '{"result":{"tab":{"tab_id":"w7:t1","workspace_id":"w7"},"root_pane":{"pane_id":"w7:p1"}}}'
     ;;
   "tab create")
-    printf '%s\n' '{"result":{"tab":{"tab_id":"w3:t4"},"root_pane":{"pane_id":"w3:p4"}}}'
+    printf '%s\n' '{"result":{"tab":{"tab_id":"w3:t4","workspace_id":"w3"},"root_pane":{"pane_id":"w3:p4"}}}'
+    ;;
+  "tab get")
+    printf '%s\n' '{"result":{"tab":{"tab_id":"w5:t2","workspace_id":"w5"}}}'
     ;;
   "agent list")
     printf '%s\n' '{"result":{"agents":[{"pane_id":"w3:p4","agent_status":"working"}]}}'

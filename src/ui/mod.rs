@@ -31,7 +31,7 @@ use ratatui::{
     },
 };
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     env, fs,
     io::{self, Stdout, Write},
     path::PathBuf,
@@ -139,7 +139,7 @@ enum Message {
         RepoIndex,
         Vec<String>,
     ),
-    Badges(Result<BTreeMap<String, String>>),
+    Badges(Result<agent::Badges>),
     Spawn(String, String, Result<agent::Link>),
     Write(Result<WriteResult>),
     Cleanup(Vec<String>),
@@ -172,7 +172,7 @@ pub struct App {
     comments: HashMap<String, Vec<Comment>>,
     comment_errors: HashMap<String, String>,
     pending_comments: HashSet<String>,
-    badges: BTreeMap<String, String>,
+    badges: agent::Badges,
     repo_index: Option<RepoIndex>,
     detail: Text<'static>,
     detail_key: Option<String>,
@@ -217,7 +217,7 @@ impl App {
             comments: HashMap::new(),
             comment_errors: HashMap::new(),
             pending_comments: HashSet::new(),
-            badges: BTreeMap::new(),
+            badges: agent::Badges::default(),
             repo_index: None,
             detail: Text::from("Select an issue."),
             detail_key: None,
@@ -346,7 +346,8 @@ impl App {
             return;
         }
         self.polling = true;
-        self.job(async { Message::Badges(agent::badges().await) });
+        let gone = self.badges.gone.clone();
+        self.job(async move { Message::Badges(agent::badges(gone).await) });
     }
 
     fn move_selection(&mut self, amount: isize) {
@@ -433,9 +434,7 @@ impl App {
         self.notice(format!("Starting {name} on {key}…"), false);
         self.job(async move {
             let result = async {
-                if !agent::in_herdr() {
-                    bail!("Not running inside herdr. Start tissue from a herdr pane.");
-                }
+                agent::backend()?;
                 let comments = forge?.comments(&issue).await?;
                 agent::spawn(&issue, &comments, &config, &harness).await
             }
@@ -1052,7 +1051,12 @@ impl App {
             Message::Badges(result) => {
                 self.polling = false;
                 match result {
-                    Ok(badges) => self.badges = badges,
+                    Ok(mut badges) => {
+                        if let Some(error) = badges.failed.take() {
+                            self.notice(format!("Agent status failed: {error:#}"), true);
+                        }
+                        self.badges = badges;
+                    }
                     Err(error) => self.notice(format!("Agent status failed: {error:#}"), true),
                 }
             }
@@ -1060,7 +1064,7 @@ impl App {
                 self.spawning.remove(&key);
                 match result {
                     Ok(link) => {
-                        self.badges.insert(key, "working".into());
+                        self.badges.states.insert(key, "working".into());
                         self.notice(format!("Agent ({name}) in tab {}.", link.tab_id), false);
                     }
                     Err(error) => self.notice(format!("Agent failed: {error:#}"), true),
@@ -1201,11 +1205,12 @@ impl App {
         self.list_rect = body[0];
         self.detail_rect = body[1];
         let rows = self.shown.iter().map(|issue| {
-            let badge = match self.badges.get(&issue.key()).map(String::as_str) {
+            let badge = match self.badges.states.get(&issue.key()).map(String::as_str) {
                 Some("working") => "●",
                 Some("blocked") => "▲",
                 Some("idle") => "○",
                 Some("done") => "✓",
+                Some("error") => "✗",
                 _ => "",
             };
             Row::new(vec![

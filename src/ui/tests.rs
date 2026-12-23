@@ -1,5 +1,6 @@
 use super::*;
 use ratatui::backend::TestBackend;
+use std::collections::BTreeMap;
 
 fn app() -> App {
     let config = config::parse("[[forge]]\nname='forge'\nkind='forgejo'\nurl='http://127.0.0.1:1'\ntoken_cmd='true'\n[agent.harnesses.pi]\ncommand='pi {prompt}'\n", None).unwrap();

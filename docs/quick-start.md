@@ -8,8 +8,9 @@ This guide takes you from no install to your first issue in the inbox. It takes 
 - Linux x86_64, and a terminal of at least 40 columns and 12 rows.
 - An account on at least one forge: GitHub, Forgejo, Gitea, or Codeberg.
 - For GitHub: the [`gh`](https://cli.github.com) CLI.
-- For the agent handoff: [herdr](https://github.com/herdrdev/herdr), `git`, and an
-  agent CLI, for example Claude Code.
+- For the agent handoff: [Rex](https://www.superlogical.com/rex) or
+  [herdr](https://github.com/herdrdev/herdr), `git`, and an agent CLI,
+  for example Claude Code.
 
 ## 1. Install tissue
 
@@ -129,13 +130,13 @@ You can also click a row, scroll with the mouse, and click a key in the footer.
 
 This step is optional.
 
-1. Install [herdr](https://github.com/herdrdev/herdr) and an agent CLI, for example
-   Claude Code.
-2. Start a herdr session, and run `tissue` inside it.
+1. Install [Rex](https://www.superlogical.com/rex) or
+   [herdr](https://github.com/herdrdev/herdr), and an agent CLI, for example Claude Code.
+2. Start a Rex or herdr session, and run `tissue` inside it.
 3. Select an issue, and press `a`.
 
 `tissue` creates a git worktree for the issue under `~/.local/share/tissue/worktrees/`. It clones the
-repository first if no local checkout exists. Then it opens a new herdr tab and starts
+repository first if no local checkout exists. Then it opens a new tab and starts
 the agent there. The agent reads the issue and the code, and proposes a scope. It
 changes nothing until you agree.
 
@@ -151,4 +152,4 @@ To use another agent, or to use your own checkouts, read
 | A forge is missing from the list | Its token failed. Run `tissue --dump` and read `errors`. |
 | A request on Codeberg times out | The search has no scope. Set `query = "owner=your-user"`. |
 | The `n` picker shows no Forgejo repositories | The token has no `read:user` or `read:repository` scope. Generate a new token. |
-| `a` shows "Not running inside herdr" | Start herdr, then start `tissue` in a herdr pane. |
+| `a` shows "Not running inside Rex or herdr" | Start Rex or herdr, then start `tissue` in one of its panes. |

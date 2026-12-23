@@ -5,6 +5,7 @@ pub mod dirname;
 pub mod forges;
 pub mod key;
 pub mod models;
+pub mod mux;
 pub mod process;
 pub mod ui;
 pub mod worktree;

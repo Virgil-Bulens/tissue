@@ -1,10 +1,11 @@
 use clap::Parser;
 use serde_json::json;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, ffi::OsStr, fs, path::Path};
 use tissue::{
     agent::{self, Mode, Task},
     cli, config, forges,
     models::{Comment, Issue, Sort, from_repo_key, parse_time, valid_repo},
+    mux::Backend,
     process, ui, worktree,
 };
 
@@ -516,8 +517,6 @@ fn command_quoting_slug_and_labels() {
     assert_eq!(agent::tab_label(&issue, 3), "#40");
     issue.title = "   ".into();
     assert_eq!(agent::tab_label(&issue, 32), "#40");
-    assert_eq!(agent::workspace_of("w3:t4"), Some("w3"));
-    assert_eq!(agent::workspace_of("t4"), None);
 }
 
 #[test]
@@ -545,9 +544,14 @@ fn brief_writing_and_legacy_atomic_link_storage() {
         r#"{"k":{"issue_key":"k","pane_id":"p","tab_id":"t","brief":"b","created":"c"}}"#,
     )
     .unwrap();
-    assert_eq!(agent::load_links(&state).unwrap()["k"].harness, "");
+    let legacy = &agent::load_links(&state).unwrap()["k"];
+    assert_eq!(legacy.harness, "");
+    assert_eq!(legacy.backend, Backend::Herdr);
+    assert_eq!(legacy.session_id, "");
     let link = agent::Link {
         issue_key: issue.key(),
+        backend: Backend::Rex,
+        session_id: "session:1".into(),
         pane_id: "w1:p1".into(),
         tab_id: "w1:t1".into(),
         brief: path.display().to_string(),
@@ -706,5 +710,25 @@ fn default_root() -> std::path::PathBuf {
     match std::env::var("XDG_DATA_HOME") {
         Ok(dir) if !dir.is_empty() => Path::new(&dir).join("tissue"),
         _ => Path::new(&std::env::var("HOME").unwrap()).join(".local/share/tissue"),
+    }
+}
+
+#[test]
+fn rex_wins_over_herdr_and_an_empty_variable_selects_nothing() {
+    let rex = Some(OsStr::new("block:1"));
+    let herdr = Some(OsStr::new("w1"));
+    let empty = Some(OsStr::new(""));
+    for (rex_block, herdr_workspace, expected) in [
+        (None, None, None),
+        (None, empty, None),
+        (None, herdr, Some(Backend::Herdr)),
+        (empty, None, None),
+        (empty, empty, None),
+        (empty, herdr, Some(Backend::Herdr)),
+        (rex, None, Some(Backend::Rex)),
+        (rex, empty, Some(Backend::Rex)),
+        (rex, herdr, Some(Backend::Rex)),
+    ] {
+        assert_eq!(Backend::select(rex_block, herdr_workspace), expected);
     }
 }

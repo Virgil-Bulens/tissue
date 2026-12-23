@@ -59,7 +59,7 @@ ready_labels = ["ready"]
 # docs/agent-handoff.md.
 # brief_instruction = "Read /absolute/path/to/SKILL.md and follow it."
 
-# One table per agent harness. `command` runs in the new herdr tab. {prompt}
+# One table per agent harness. `command` runs in the new tab. {prompt}
 # becomes the shell-quoted seed prompt, which tells the agent to read the
 # brief file. `key` picks the harness in the `A` picker. It defaults to the
 # first letter of the name.

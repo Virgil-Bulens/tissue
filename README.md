@@ -38,6 +38,7 @@ list in the terminal, next to your code.
   a new issue in any repository that your token can write to.
 - **Agent handoff.** Press `a`, and `tissue` starts Claude Code, Copilot, or another
   agent CLI on the issue. The agent gets its own git worktree and its own tab in
+  [Rex](https://www.superlogical.com/rex) or
   [herdr](https://github.com/herdrdev/herdr). The list shows the state of the agent.
 - **No secrets on disk.** Each forge reads its token from a command, for example
   `gh auth token` or `pass forgejo/token`.
@@ -102,7 +103,7 @@ setup for GitHub and Forgejo.
 | `o` | Close or reopen the issue. A close asks for confirmation first |
 | `a` | Start the default agent on the issue |
 | `A` | Select the agent, then start it |
-| `g` | Go to the herdr tab of the agent |
+| `g` | Go to the tab of the agent |
 | `b` | Open the issue in a web browser |
 | `e` | Edit the config file, then reload it |
 | `r` | Refresh |
@@ -112,13 +113,13 @@ In an editor, `ctrl+s` saves and `escape` cancels.
 
 ## Agent handoff
 
-Run `tissue` inside a [herdr](https://github.com/herdrdev/herdr) session. Then press
-`a` on an issue:
+Run `tissue` inside a [Rex](https://www.superlogical.com/rex) or
+[herdr](https://github.com/herdrdev/herdr) session. Then press `a` on an issue:
 
 1. `tissue` creates a git worktree for the issue, on its own branch.
 2. `tissue` writes a brief with the issue body and every comment.
-3. `tissue` opens a tab in the herdr workspace of the repository, and starts the agent
-   there.
+3. `tissue` opens a tab in the Rex session or the herdr workspace of the repository, and
+   starts the agent there.
 4. The agent reads the code and proposes a scope. It changes nothing until you agree.
 5. The agent posts the agreed scope to the issue, after you approve the text.
 

@@ -43,9 +43,9 @@ just test
 The Rust tests cover configuration and legacy state compatibility, mapping,
 filtering, sorting, CLI flags and exit codes, forge requests, approval gates,
 and worktree safeguards. Integration tests use loopback mock forge servers,
-temporary git repositories, and a fake `herdr`; they never access a real forge
-or change your checkout. PTY tests exercise the actual binary, agent handoff,
-browser-output isolation, and terminal restoration.
+temporary git repositories, a fake `herdr`, and a fake `rex`; they never access
+a real forge or change your checkout. PTY tests exercise the actual binary,
+agent handoff, browser-output isolation, and terminal restoration.
 
 `--dump` retains its `{"issues": [...], "errors": [...]}` shape and serializes
 both `created` and `updated` as ISO 8601 strings. A failed forge produces an
@@ -53,7 +53,8 @@ error without hiding issues returned by the other forges.
 
 Malformed saved agent state now produces an explicit error and is never
 silently replaced. Links written before harness selection was introduced
-still load, with an empty harness name.
+still load, with an empty harness name. Links written before the Rex backend
+load as herdr links, with an empty `session_id`.
 
 ## Architecture
 
@@ -70,8 +71,9 @@ normalized `Issue` and `Comment` values, never raw JSON to the CLI or UI.
 Both adapters paginate the comment thread.
 
 Configuration, agent handoff, and worktree safety live in `src/config.rs`,
-`src/agent.rs`, and `src/worktree.rs`. `src/cli.rs` handles the headless
-commands; `src/ui/` holds the terminal event loop and rendering.
+`src/agent.rs`, and `src/worktree.rs`. `src/mux/` holds the calls to the
+terminal multiplexer, with one backend for herdr and one for Rex. `src/cli.rs`
+handles the headless commands; `src/ui/` holds the terminal event loop and rendering.
 
 ## Release
 
